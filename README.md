@@ -19,7 +19,7 @@ Hyperf 通过 `Composer::getMergedExtra('hyperf')['config']` 收集各**已安�
 ```json
 {
   "require": {
-    "goletter/hyperf-secure": "1.0.0"
+    "goletter/hyperf-secure": "1.1.0"
   },
   "repositories": [
     {
@@ -28,7 +28,7 @@ Hyperf 通过 `Composer::getMergedExtra('hyperf')['config']` 收集各**已安�
       "options": {
         "symlink": true,
         "versions": {
-          "goletter/hyperf-secure": "1.0.0"
+          "goletter/hyperf-secure": "1.1.0"
         }
       }
     }
@@ -47,6 +47,13 @@ composer update goletter/hyperf-secure
 发布后编辑 `config/autoload/secure_channel.php`。门户绑定示例：
 
 ```php
+'required' => [
+    '/api/admin',
+],
+// 握手路径必须排除，否则 required 覆盖其前缀时无法建立会话
+'except' => [
+    '/api/channel',
+],
 'portals' => [
     'admin' => [
         'prefix' => '/api/admin',
@@ -55,7 +62,9 @@ composer update goletter/hyperf-secure
 ],
 ```
 
-环境变量：`SC_ENABLED`、`SC_RSA_PRIVATE_KEY`、`SC_RSA_PRIVATE_KEY_PATH`、`SC_RSA_PASSPHRASE`、`SC_SESSION_TTL`。
+环境变量：`SC_ENABLED`、`SC_RSA_PRIVATE_KEY`、`SC_RSA_PRIVATE_KEY_PATH`、`SC_RSA_PASSPHRASE`、`SC_SESSION_TTL`、`SC_EXCHANGE_RATE_LIMIT`、`SC_EXCHANGE_RATE_WINDOW`。
+
+会话默认缓存在 Worker 内存中（`local_cache`）。`exchange` 按客户端 IP 限流，默认 60 秒内 30 次。
 
 ### 2. 中间件
 
@@ -106,7 +115,7 @@ class ChannelController extends AbstractController
 ## 协议
 
 1. `POST /api/channel/handshake` → `key_id`、`public_key`（SPKI DER Base64）、`wrap_alg=RSA-OAEP-SHA1`、`cipher=AES-256-GCM`
-2. 前端生成两把互不相同的 32 字节密钥，RSA-OAEP 包裹后 `POST /api/channel/exchange`，得到 `sid`
+2. 前端生成两把互不相同的 32 字节密钥，RSA-OAEP 包裹后 `POST /api/channel/exchange`，得到 `sid`。超限返回 429
 3. 业务请求带 `X-SC-Session-Id: {sid}`，body 为 `{iv, ct}`；响应 `data` 同样加密，`encrypted: true`
 
 PHP `openssl` 的 OAEP 固定 SHA-1，前端 `importKey` 须指定 `hash: 'SHA-1'`。

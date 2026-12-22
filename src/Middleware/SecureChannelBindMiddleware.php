@@ -39,7 +39,15 @@ class SecureChannelBindMiddleware implements MiddlewareInterface
             return $handler->handle($request);
         }
 
-        if (! hash_equals($this->sessions->bind($session, $binding), $binding)) {
+        $bound = $this->sessions->bind($session, $binding);
+        if ($bound === null) {
+            return $this->response->json([
+                'code' => 428,
+                'message' => 'Secure channel session expired, handshake again',
+            ])->withStatus(428);
+        }
+
+        if (! hash_equals($bound, $binding)) {
             return $this->response->json([
                 'code' => 403,
                 'message' => 'Secure channel session is bound to another user',

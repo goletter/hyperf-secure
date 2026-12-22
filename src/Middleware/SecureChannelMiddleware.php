@@ -49,9 +49,14 @@ class SecureChannelMiddleware implements MiddlewareInterface
             return $handler->handle($request);
         }
 
+        $path = $request->getUri()->getPath();
+        if ($this->matchesPrefix($path, $this->config->get('secure_channel.except', []))) {
+            return $handler->handle($request);
+        }
+
         $sid = trim($request->getHeaderLine(self::HEADER));
         if ($sid === '') {
-            if ($this->isRequired($request->getUri()->getPath())) {
+            if ($this->isRequired($path)) {
                 return $this->error(428, 'Secure channel required');
             }
 
@@ -135,7 +140,12 @@ class SecureChannelMiddleware implements MiddlewareInterface
 
     protected function isRequired(string $path): bool
     {
-        foreach ((array) $this->config->get('secure_channel.required', []) as $prefix) {
+        return $this->matchesPrefix($path, $this->config->get('secure_channel.required', []));
+    }
+
+    protected function matchesPrefix(string $path, mixed $prefixes): bool
+    {
+        foreach ((array) $prefixes as $prefix) {
             $prefix = rtrim((string) $prefix, '/');
             if ($prefix !== '' && ($path === $prefix || str_starts_with($path, $prefix . '/'))) {
                 return true;

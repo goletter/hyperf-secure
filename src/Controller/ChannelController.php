@@ -7,7 +7,9 @@ namespace Goletter\Secure\Controller;
 use Goletter\Resource\ApiResponse;
 use Goletter\Resource\Resource;
 use Goletter\Secure\Exception\KeyRotatedException;
+use Goletter\Secure\Exception\RateLimitedException;
 use Goletter\Secure\Exception\SecureChannelException;
+use Goletter\Secure\ExchangeRateLimiter;
 use Goletter\Secure\Handshake;
 use Goletter\Secure\SessionStore;
 use Hyperf\HttpServer\Contract\RequestInterface;
@@ -26,6 +28,7 @@ class ChannelController
     public function __construct(
         protected Handshake $handshake,
         protected SessionStore $sessions,
+        protected ExchangeRateLimiter $rateLimiter,
         protected ValidatorFactoryInterface $validatorFactory,
     ) {
     }
@@ -37,6 +40,12 @@ class ChannelController
 
     public function exchange(RequestInterface $request): Resource
     {
+        try {
+            $this->rateLimiter->hit($this->clientIp($request));
+        } catch (RateLimitedException) {
+            $this->fail(429, 'Too many exchange attempts');
+        }
+
         $this->validate($request->all(), [
             'key_id' => 'required|string',
             'req_key' => 'required|string',
@@ -72,5 +81,12 @@ class ChannelController
         if ($validator->fails()) {
             throw new ValidationException($validator);
         }
+    }
+
+    protected function clientIp(RequestInterface $request): string
+    {
+        $remote = (string) ($request->getServerParams()['remote_addr'] ?? '');
+
+        return $remote !== '' ? $remote : '0.0.0.0';
     }
 }

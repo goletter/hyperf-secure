@@ -38,7 +38,15 @@ class ConfigProvider
                 'redis_pool' => 'default',
                 'key_prefix' => 'sc:session:',
                 'required' => [],
+                'except' => [],
                 'portals' => [],
+                'local_cache' => true,
+                'local_cache_max' => 4096,
+                'rate_limit' => [
+                    'exchange' => 30,
+                    'window' => 60,
+                    'prefix' => 'sc:rl:',
+                ],
             ],
         ];
     }

@@ -23,9 +23,18 @@ return [
     'redis_pool' => 'default',
     'key_prefix' => 'sc:session:',
 
+    // Worker 内缓存会话，减少每请求 Redis HGETALL；多实例各自一份
+    'local_cache' => true,
+    'local_cache_max' => 4096,
+
     // 必须走加密通道的路径前缀；未带 X-SC-Session-Id 时返回 428
     'required' => [
         // '/api/admin',
+    ],
+
+    // 始终跳过加密通道（握手必须列入，否则 required 覆盖其前缀时无法建立会话）
+    'except' => [
+        // '/api/channel',
     ],
 
     // 门户：路径前缀 + 鉴权中间件写入的用户 ID 属性，首次请求绑定为 "{门户}:{用户}"
@@ -34,5 +43,12 @@ return [
         //     'prefix' => '/api/admin',
         //     'user_attribute' => 'admin_id',
         // ],
+    ],
+
+    // exchange 按客户端 IP 限流；exchange <= 0 关闭
+    'rate_limit' => [
+        'exchange' => (int) env('SC_EXCHANGE_RATE_LIMIT', 30),
+        'window' => (int) env('SC_EXCHANGE_RATE_WINDOW', 60),
+        'prefix' => 'sc:rl:',
     ],
 ];

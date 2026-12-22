@@ -11,10 +11,31 @@ use Hyperf\Redis\RedisProxy;
 /**
  * 会话存储：Redis Hash sc:session:{sid} = {req_key, res_key, binding, expires_at, created_at}。
  *
- * binding 在首次鉴权请求时用 HSETNX 写入，之后不可更改。
+ * Worker 内缓存热点会话；binding 仅在 key 仍存在时写入，之后不可更改。
  */
 class SessionStore
 {
+    /**
+     * 仅当会话 Hash 仍存在时写入 binding，并返回最终生效值。
+     * key 已过期 / 被删时返回 false，避免 HSETNX 重建出没有 TTL 的孤儿 key。
+     */
+    private const BIND_SCRIPT = <<<'LUA'
+if redis.call('EXISTS', KEYS[1]) == 0 then
+    return false
+end
+local current = redis.call('HGET', KEYS[1], 'binding')
+if current ~= false and current ~= nil and current ~= '' then
+    return current
+end
+redis.call('HSET', KEYS[1], 'binding', ARGV[1])
+return ARGV[1]
+LUA;
+
+    /**
+     * @var array<string, Session>
+     */
+    private array $local = [];
+
     public function __construct(
         protected ConfigInterface $config,
         protected RedisFactory $redisFactory,
@@ -39,13 +60,21 @@ class SessionStore
         $redis->expireAt($key, $expiresAt);
         $redis->exec();
 
-        return new Session($sid, $reqKey, $resKey, null, $expiresAt);
+        $session = new Session($sid, $reqKey, $resKey, null, $expiresAt);
+        $this->remember($session);
+
+        return $session;
     }
 
     public function find(string $sid): ?Session
     {
         if (! preg_match('/^[a-f0-9]{32}$/', $sid)) {
             return null;
+        }
+
+        $cached = $this->recall($sid);
+        if ($cached !== null) {
+            return $cached;
         }
 
         $data = $this->redis()->hGetAll($this->key($sid));
@@ -65,26 +94,39 @@ class SessionStore
         }
 
         $binding = isset($data['binding']) && $data['binding'] !== '' ? (string) $data['binding'] : null;
+        $session = new Session($sid, $reqKey, $resKey, $binding, $expiresAt);
+        $this->remember($session);
 
-        return new Session($sid, $reqKey, $resKey, $binding, $expiresAt);
+        return $session;
     }
 
     /**
      * 首次绑定 "{门户}:{用户}"，返回会话最终生效的绑定值。
+     * 会话已失效时返回 null。
      */
-    public function bind(Session $session, string $binding): string
+    public function bind(Session $session, string $binding): ?string
     {
         if ($session->binding !== null) {
             return $session->binding;
         }
 
-        $key = $this->key($session->sid);
-        $redis = $this->redis();
-        if ($redis->hSetNx($key, 'binding', $binding)) {
-            return $binding;
+        $result = $this->redis()->eval(self::BIND_SCRIPT, [$this->key($session->sid), $binding], 1);
+        if ($result === false || $result === null || $result === '') {
+            $this->forget($session->sid);
+
+            return null;
         }
 
-        return (string) $redis->hGet($key, 'binding');
+        $bound = (string) $result;
+        $this->remember(new Session(
+            $session->sid,
+            $session->reqKey,
+            $session->resKey,
+            $bound,
+            $session->expiresAt,
+        ));
+
+        return $bound;
     }
 
     public function ttl(): int
@@ -100,5 +142,57 @@ class SessionStore
     protected function redis(): RedisProxy
     {
         return $this->redisFactory->get((string) $this->config->get('secure_channel.redis_pool', 'default'));
+    }
+
+    protected function recall(string $sid): ?Session
+    {
+        if (! $this->localCacheEnabled()) {
+            return null;
+        }
+
+        $session = $this->local[$sid] ?? null;
+        if (! $session instanceof Session) {
+            return null;
+        }
+
+        if ($session->expiresAt <= time()) {
+            $this->forget($sid);
+
+            return null;
+        }
+
+        unset($this->local[$sid]);
+        $this->local[$sid] = $session;
+
+        return $session;
+    }
+
+    protected function remember(Session $session): void
+    {
+        if (! $this->localCacheEnabled()) {
+            return;
+        }
+
+        unset($this->local[$session->sid]);
+        $this->local[$session->sid] = $session;
+
+        $max = max(1, (int) $this->config->get('secure_channel.local_cache_max', 4096));
+        while (count($this->local) > $max) {
+            $oldest = array_key_first($this->local);
+            if ($oldest === null) {
+                break;
+            }
+            unset($this->local[$oldest]);
+        }
+    }
+
+    protected function forget(string $sid): void
+    {
+        unset($this->local[$sid]);
+    }
+
+    protected function localCacheEnabled(): bool
+    {
+        return (bool) $this->config->get('secure_channel.local_cache', true);
     }
 }
