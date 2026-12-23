@@ -80,7 +80,7 @@ class RsaKeyring
 
         $pem = str_replace('\n', "\n", (string) $this->config->get('secure_channel.private_key', ''));
         if ($pem === '') {
-            $path = (string) $this->config->get('secure_channel.private_key_path', '');
+            $path = (string) $this->config->get('secure_channel.private_key_path', BASE_PATH . '/cert/secure_channel.pem');
             if ($path === '' || ! is_file($path)) {
                 throw new SecureChannelException(sprintf(
                     'Secure channel private key not found [%s]. Run: php bin/hyperf.php secure-channel:keygen',

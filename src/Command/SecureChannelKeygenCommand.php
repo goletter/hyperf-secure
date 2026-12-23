@@ -26,7 +26,7 @@ class SecureChannelKeygenCommand extends HyperfCommand
 
     public function handle(): int
     {
-        $path = (string) $this->config->get('secure_channel.private_key_path', '');
+        $path = (string) $this->config->get('secure_channel.private_key_path', BASE_PATH . '/cert/secure_channel.pem');
         if ($path === '') {
             $this->error('secure_channel.private_key_path is empty.');
 
